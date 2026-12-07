@@ -15,11 +15,16 @@ uses Keychron's own interface, so it looks and behaves like the original.
 
 The interface is Keychron's, so it isn't included in this repository or in the release packages. On first
 start the app shows a setup page that downloads the official Windows installer from Keychron
-(`https://launcher.keychron.com/static/assist/KeychronAssist-1.1.6.zip`), checks its SHA-256, and unpacks only
+(`https://launcher.keychron.com/static/assist/KeychronAssist-1.1.7.zip`), checks its SHA-256, and unpacks only
 the interface files into `~/.local/share/keychron-assist-linux/`. Nothing from the installer is run.
 
+Each release of this port pins one Keychron release (currently 1.1.7). After updating the port, the setup page
+asks once more for the matching interface and then removes the old one; settings and trusted devices are kept.
+Settings shows that Keychron version; its "Upgrade" button (shown when Keychron publishes a newer one) opens
+this project's releases page, since Keychron's own download is for Windows and macOS.
+
 Offline: download that zip (or the `.exe` inside it) yourself and pick it with "Use a downloaded file…", or run
-`keychron-assist-linux --install-ui KeychronAssist-1.1.6.zip`.
+`keychron-assist-linux --install-ui KeychronAssist-1.1.7.zip`.
 
 ## Features
 

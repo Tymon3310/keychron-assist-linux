@@ -34,7 +34,8 @@
 </head>
 <body>
 <main>
-  <h1>One more step</h1>
+  <h1 id="title">One more step</h1>
+  <p id="upgrade" hidden></p>
   <p>This Linux port uses the interface of Keychron's official Keychron Assistant. It isn't included here,
      so the app takes it from the official Windows installer, published by Keychron at:</p>
   <p><code id="url"></code></p>
@@ -69,7 +70,16 @@
   }
   $('dl').onclick = () => run('ui_setup_download');
   $('file').onclick = () => run('ui_setup_from_file');
-  inv('ui_setup_status').then(s => { $('url').textContent = s.url; if (s.installed) location.reload(); });
+  inv('ui_setup_status').then(s => {
+    $('url').textContent = s.url;
+    if (s.installed) location.reload();
+    if (s.previous) {
+      $('title').textContent = `Update Keychron's interface to ${s.version}`;
+      $('upgrade').textContent = `This version of the app uses Keychron Assistant ${s.version}. The installed interface `
+        + `(${s.previous}) is replaced once the new one is unpacked; your settings and trusted devices are kept.`;
+      $('upgrade').hidden = false;
+    }
+  });
 </script>
 </body>
 </html>

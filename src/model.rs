@@ -92,8 +92,9 @@ pub struct GlobalJson {
     pub ai_key: HashMap<String, Vec<Value>>,
 }
 
+/// The Keychron Assistant release whose interface and protocol this port follows.
 fn version() -> String {
-    "1.1.6".into()
+    crate::uipack::UI_VERSION.into()
 }
 
 impl Default for GlobalJson {

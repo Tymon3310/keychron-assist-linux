@@ -90,7 +90,7 @@ async fn dispatch(state: &Arc<AppState>, req: WsRequest) -> Vec<Value> {
     let mut out = Vec::new();
     match (evt, cmd) {
         ("Common", "GetVersion") => {
-            out.push(WsResponse::new("Common", cmd, json!({"version":"1.1.6"})).into())
+            out.push(WsResponse::new("Common", cmd, json!({"version": crate::uipack::UI_VERSION})).into())
         }
         ("Common", "OpenApp") => out.push(WsResponse::new("Common", cmd, json!(true)).into()),
         ("SysCmd", "SpawnAppByPath") => {

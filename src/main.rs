@@ -81,10 +81,14 @@ fn main() {
     let state = Arc::new(AppState::load().expect("load Keychron Assistant state"));
     logger::init(&state.root);
     log::info!("-------- Assist Started ---------");
+    log::info!("Keychron Assistant for Linux {}, Keychron interface {}", env!("CARGO_PKG_VERSION"), uipack::UI_VERSION);
     let background = std::env::args().any(|a| a == "--background" || a == "--minimized");
     let (ws_tx, _) = tokio::sync::broadcast::channel(128);
     // Keychron's interface is installed separately (see uipack); serve it from disk.
     let mut context = tauri::generate_context!();
+    // The interface's `getVersion()` (Settings: "Current Version", update check against
+    // Keychron's releases) must see the Keychron release it came from, not this port's version.
+    context.package_info_mut().version = uipack::UI_VERSION.parse().expect("UI_VERSION is semver");
     let builtin = context.set_assets(Box::new(uipack::NoAssets));
     context.set_assets(Box::new(uipack::DiskAssets { fallback: builtin }));
     if !uipack::installed() {
@@ -95,6 +99,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("linux-shim").js_init_script(uipack::shim_js()).build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])))
         .manage(state.clone())
         .manage(rdp::commands::WebState(std::sync::Mutex::new(serde_json::Value::Null)))

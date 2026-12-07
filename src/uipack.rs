@@ -11,14 +11,53 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{utils::assets::AssetKey, Assets, Runtime};
 
-pub const UI_VERSION: &str = "1.1.6";
-pub const DOWNLOAD_URL: &str = "https://launcher.keychron.com/static/assist/KeychronAssist-1.1.6.zip";
-/// sha256 of the official `KeychronAssist-1.1.6.zip` and of the installer inside it.
-const ZIP_SHA256: &str = "51b39182f5a26df7a3a3f2550ec7b28351d7795e5c973d21e616faa1377f97ab";
-const EXE_SHA256: &str = "1573e4b6414b7843356dfb84d394a26cdc03ac7ebb463a9426efab3b45e6c815";
+pub const UI_VERSION: &str = "1.1.7";
+pub const DOWNLOAD_URL: &str = "https://launcher.keychron.com/static/assist/KeychronAssist-1.1.7.zip";
+/// sha256 of the official `KeychronAssist-1.1.7.zip` and of the installer inside it
+/// (`KeychronAssist_1.1.7.exe`; 1.1.6 named it `KeychronAssist-1.1.6.exe`).
+const ZIP_SHA256: &str = "d3e7f39df1deb9ca5d54fe4fe3cbaa2f207760beeff8f9ef72e3c7c63a92a50b";
+const EXE_SHA256: &str = "4cbb80725d16f86aeddfdc6763ad24e843060b2408b7937893f1f5fd0c2ed52e";
+
+fn data_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("keychron-assist-linux")
+}
+
+/// Where the Linux port's own releases are published.
+pub const RELEASES_URL: &str = "https://github.com/Tymon3310/keychron-assist-linux/releases";
+
+/// Runs in every page before Keychron's code. Keychron's Settings page (1.1.7+) compares
+/// `getVersion()` (answered with [`UI_VERSION`], see `main`) against Keychron's
+/// `assist-version.json`; when Keychron publishes a newer release its "Upgrade" button
+/// opens the Windows/macOS download, or fails with "Unsupported platform" here. Send it to
+/// this port's releases instead, which pin the matching interface.
+pub fn shim_js() -> String {
+    format!(
+        r#"document.addEventListener('click', function (e) {{
+  var b = e.target instanceof Element && e.target.closest('app-settings .upgrade-btn');
+  if (!b) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  window.__TAURI_INTERNALS__.invoke('plugin:opener|open_url', {{ url: {url} }}).catch(function (err) {{ console.error(err); }});
+}}, true);"#,
+        url = serde_json::to_string(RELEASES_URL).unwrap()
+    )
+}
 
 pub fn ui_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("keychron-assist-linux").join(format!("ui-{UI_VERSION}"))
+    data_dir().join(format!("ui-{UI_VERSION}"))
+}
+
+/// Interfaces of earlier versions still on disk (`ui-1.1.6`, ...): an upgrade is pending
+/// until the current one is installed, after which they are removed.
+fn older_uis() -> Vec<PathBuf> {
+    let current = ui_dir();
+    let Ok(rd) = std::fs::read_dir(data_dir()) else { return Vec::new() };
+    let mut v: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p != &current && p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("ui-") && !n.ends_with(".tmp")))
+        .collect();
+    v.sort();
+    v
 }
 
 pub fn installed() -> bool {
@@ -71,7 +110,7 @@ pub fn install(file: &[u8]) -> Result<usize, String> {
             return Err(format!("this is not the official KeychronAssist-{UI_VERSION}.zip (hash mismatch)"));
         }
         let mut z = zip::ZipArchive::new(Cursor::new(file)).map_err(|e| format!("zip: {e}"))?;
-        let name = format!("KeychronAssist-{UI_VERSION}.exe");
+        let name = installer_name(z.file_names()).ok_or("zip: no installer .exe inside")?;
         let mut f = z.by_name(&name).map_err(|e| format!("zip: {name}: {e}"))?;
         let mut v = Vec::new();
         f.read_to_end(&mut v).map_err(|e| format!("zip: {e}"))?;
@@ -80,7 +119,7 @@ pub fn install(file: &[u8]) -> Result<usize, String> {
         Cow::Borrowed(file)
     };
     if sha256(&exe) != EXE_SHA256 {
-        return Err(format!("this is not the official KeychronAssist-{UI_VERSION}.exe (hash mismatch)"));
+        return Err(format!("this is not the official KeychronAssist_{UI_VERSION}.exe (hash mismatch)"));
     }
     let app = nsis_largest_exe(&exe)?;
     let assets = tauri_assets(&app)?;
@@ -98,9 +137,27 @@ pub fn install(file: &[u8]) -> Result<usize, String> {
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
+    for old in older_uis() {
+        match std::fs::remove_dir_all(&old) {
+            Ok(()) => log::info!("[setup] removed the previous interface {}", old.display()),
+            Err(e) => log::warn!("[setup] could not remove {}: {e}", old.display()),
+        }
+    }
     set_progress("done", assets.len() as u64, assets.len() as u64);
     log::info!("[setup] installed {} interface files into {}", assets.len(), dir.display());
     Ok(assets.len())
+}
+
+/// The installer inside the official zip: the one top-level `.exe`, skipping macOS
+/// metadata (`__MACOSX/._KeychronAssist_1.1.7.exe`). The name changed between releases
+/// (`KeychronAssist-1.1.6.exe`, `KeychronAssist_1.1.7.exe`); the hash check follows.
+fn installer_name<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut exes = names.filter(|n| {
+        let base = n.rsplit('/').next().unwrap_or(n);
+        !n.starts_with("__MACOSX/") && !base.starts_with("._") && !n.contains('/') && base.to_ascii_lowercase().ends_with(".exe")
+    });
+    let first = exes.next()?;
+    exes.next().is_none().then(|| first.to_owned())
 }
 
 /// `/a/b.js` -> `a/b.js`, refusing anything that could leave the folder.
@@ -257,6 +314,17 @@ mod tests {
         assert_eq!(safe_rel("/../etc/passwd"), None);
         assert_eq!(safe_rel("/a/./b"), Some(PathBuf::from("a/b")));
     }
+
+    #[test]
+    fn finds_installer_in_zip() {
+        let n = |v: &[&'static str]| installer_name(v.iter().copied());
+        assert_eq!(n(&["KeychronAssist_1.1.7.exe", "__MACOSX/._KeychronAssist_1.1.7.exe"]).as_deref(), Some("KeychronAssist_1.1.7.exe"));
+        assert_eq!(n(&["__MACOSX/._KeychronAssist_1.1.7.exe", "KeychronAssist_1.1.7.exe"]).as_deref(), Some("KeychronAssist_1.1.7.exe"));
+        assert_eq!(n(&["KeychronAssist-1.1.6.exe"]).as_deref(), Some("KeychronAssist-1.1.6.exe"));
+        assert_eq!(n(&["readme.txt"]), None);
+        assert_eq!(n(&["a.exe", "b.exe"]), None);
+        assert_eq!(n(&["sub/a.exe"]), None);
+    }
 }
 
 // ---------- setup page commands ----------
@@ -266,6 +334,8 @@ pub fn ui_setup_status() -> serde_json::Value {
     serde_json::json!({
         "installed": installed(),
         "version": UI_VERSION,
+        // Version of an older interface still installed, if any: the page then reads as an update.
+        "previous": older_uis().last().and_then(|p| p.file_name()?.to_str()?.strip_prefix("ui-").map(str::to_owned)),
         "url": DOWNLOAD_URL,
         "dir": ui_dir(),
         "progress": PROGRESS.lock().unwrap().clone(),
