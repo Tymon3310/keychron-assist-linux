@@ -55,7 +55,7 @@ Externally tagged serde enum, tuple variants:
 
 | Variant | JSON | Notes |
 |---|---|---|
-| Init | `{"Init":[x_ratio, y_ratio]}` f32 | Sender's **exit** point as ratio of its own screen (Windows on our right exits at x=0.0). Receiver enters at its opposite edge at y_ratio. Receiver becomes slave. |
+| Init | `{"Init":[x_ratio, y_ratio]}` f32 | Sender's **exit** point as ratio of its own screen (a Windows peer on the right exits at x=0.0). Receiver enters at its opposite edge at y_ratio. Receiver becomes slave. |
 | Release | `{"Release":[x_ratio, y_ratio]}` f32 | Slave hands control back; ratio = slave's exit point. |
 | MouseMove | `{"MouseMove":[dx, dy]}` i64 | Relative raw deltas, one packet per OS mouse event (~1–3 ms apart). |
 | MouseClick | `{"MouseClick":["Left"\|"Right"\|..,"Press"\|"Release"]}` | `[MouseAction, InputState]` |
@@ -74,7 +74,7 @@ Unknown names (e.g. `"Win"`) make the whole packet fail to parse and it is dropp
 - The Windows client **receives**: `MacOS` codes → translated from CGKeyCode to VK; every other tag → code used as VK.
 - The macOS client **receives** only `Windows`-tagged codes (`handle_keyboard_action` returns early on plat≠0) and
   maps VK→CGKeyCode with `win_vk_to_cg_keycode`.
-- So the Linux port must: **send** `[state, VK, "Windows"]`; **receive** `Windows`/others as VK, `MacOS` as CGKeyCode.
+- So a compatible client must: **send** `[state, VK, "Windows"]`; **receive** `Windows`/others as VK, `MacOS` as CGKeyCode.
 
 ## Other session messages [live]
 
@@ -135,6 +135,49 @@ size_bytes,transferred_bytes,elapsed_ms,average_speed_bytes_per_second,instantan
 - `get_plat` returns "Win" on Windows, "MacOs" on macOS (the UI only checks for "MacOs").
 - Beacons: one `DISCOVER_JSON:` + one `DISCOVER:` per target per second; targets are multicast + subnet broadcast;
   virtual adapters (docker, VPN, tailscale, VMware, bridges...) are skipped.
+
+## Client versions [bin]
+
+| Version | Windows | macOS | Notes |
+|---------|---------|-------|-------|
+| 1.1.6 | `KeychronAssist-1.1.6.zip` (contains `KeychronAssist-1.1.6.exe`) | `KeychronAssist-1.1.6.dmg` | Linked by the Launcher's download button. The Windows build is the [live] reference |
+| 1.1.7 | `KeychronAssist-1.1.7.zip` (contains `KeychronAssist_1.1.7.exe`, underscore, plus a `__MACOSX/._KeychronAssist_1.1.7.exe` resource fork entry) | `KeychronAssist-1.1.7.dmg` | Listed in `assist-version.json`. Read from the binaries only, not tested live |
+
+Both versions use the same cross-screen wire format: the same RdpNotifyType list, `RequestToC` variants, GlobalPlat
+names, envelope and file transfer tuples. Both Windows installers use the same NSIS layout, 37 embedded web assets
+and Tauri asset table format.
+
+Version-dependent behaviour:
+
+- **Windows receiver, keypad keys (1.1.7 and later):** numeric keypad digits are injected through the number row
+  path, so they type digits whatever the local Num Lock state is (log: "digits do not depend on Num Lock").
+  `MacOS`-tagged keypad CGKeyCodes are mapped the same way, and an unknown CGKeyCode is dropped and logged
+  ("key not injected") instead of being injected. A failed `SendInput` is logged with the OS error. Keypad keys
+  sent as their VK codes (VK_NUMPAD0 = 0x60 ...) work with every version.
+- **WebSocket (40003) `SysCmd` `SpawnAppByPath` and `Mos` `Get` / `Set` / `Reset`** (`MosWsEvent`, `MosWsConf` with
+  the same 9 fields as `MosConf`): macOS 1.1.6 and later, Windows 1.1.7 and later.
+- **Quick-start link (1.1.7 and later):** opens `https://launcher.keychron.cn/` when the UI language is `zh-CN` (or
+  ends in `-cn`), otherwise `https://launcher.keychron.com/`.
+- **Update check (1.1.7 and later):** see below.
+
+### Update check
+
+On opening Settings the UI calls `invoke("plugin:app|version")` (Tauri core app plugin, returns the
+app version from the Tauri config) and fetches, with `cache: "no-store"` and a 10 s timeout:
+
+```
+GET https://launcher.keychron.com/static/assist/assist-version.json
+{"version":"1.1.7","updateTime":"2026-11-17T09:59:07.000Z",
+ "winFileName":"KeychronAssist-1.1.7.zip","macFileName":"KeychronAssist-1.1.7.dmg"}
+```
+
+The same file is served from `launcher.keychron.cn`. The result is validated (semver `version`, file names
+without slashes) and cached in `localStorage["assist_latest_version"]`. If `version` is newer than the app
+version, Settings shows "New version available" and an Upgrade button, which opens
+`https://launcher.keychron.com/static/assist/<winFileName|macFileName>` (picked by `navigator.platform`
+containing `win` or `mac`) through `plugin:opener|open_url`. Any other platform throws "Unsupported platform" and the UI
+shows the `assist.settings.upgradeError` dialog. The server answers CORS for `tauri://localhost` and
+`http://tauri.localhost`.
 
 ## Still to capture
 
